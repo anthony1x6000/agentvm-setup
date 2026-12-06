@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Sunshine game-stream host, enabled by default for every graphical session.
+set -euo pipefail
+. "$(dirname "$0")/../lib/common.sh"; require_root
+SUNSHINE_VER_URL="https://api.github.com/repos/LizardByte/Sunshine/releases/latest"
+
+log "Sunshine (enabled by default)"
+. /etc/os-release
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+# fetch to a file first: `curl | grep | head -1` dies of SIGPIPE under pipefail
+curl -fsSL -L -o "$tmp/release.json" "$SUNSHINE_VER_URL"
+deb_url="$(grep -oE "https://[^\"]+ubuntu${VERSION_ID}_amd64\.deb" "$tmp/release.json" | sed -n 1p)"
+[[ -n $deb_url ]] || { echo "no Sunshine .deb for Ubuntu $VERSION_ID"; exit 1; }
+curl -fsSL -L -o "$tmp/sunshine.deb" "$deb_url"
+"${APT[@]}" install "$tmp/sunshine.deb"
+# Start for every user's graphical session, and keep the user manager alive so it can't be missed
+# The package ships it as app-dev.lizardbyte.app.Sunshine.service (alias sunshine.service appears once enabled)
+unit="$(basename "$(ls /usr/lib/systemd/user/*[Ss]unshine*.service | head -n1)")"
+systemctl --global enable "$unit"
+loginctl enable-linger "$TARGET_USER"
+# Sunshine needs uinput for virtual input devices
+echo uinput > /etc/modules-load.d/uinput.conf
+udevadm control --reload 2>/dev/null || true
+# Optional: preseed web-UI credentials:  SUNSHINE_USER=x SUNSHINE_PASS=y sudo -E ./agent-vm-setup.sh
+if [[ -n ${SUNSHINE_USER:-} && -n ${SUNSHINE_PASS:-} ]]; then
+  runuser -u "$TARGET_USER" -- sunshine --creds "$SUNSHINE_USER" "$SUNSHINE_PASS" || true
+fi
