@@ -6,7 +6,25 @@ export TARGET_USER TARGET_HOME
 APT=(apt-get -y -o Dpkg::Options::=--force-confold)
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
-require_root() { [[ $EUID -eq 0 ]] || { echo "run as root (sudo)"; exit 1; }; }
+# Fresh VMs run unattended-upgrade (apt.systemd.daily) at first boot. It holds the dpkg lock for minutes and
+# replaces core packages (even /usr/bin/env) while it works, so scripts started meanwhile fail at random.
+wait_for_apt_idle() {
+  local waited=0
+  while pgrep -f '/usr/bin/unattended-upgrade( |$)|apt\.systemd\.daily' >/dev/null \
+     || fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
+    (( waited == 0 )) && echo "waiting for first-boot apt/unattended-upgrade to finish..."
+    sleep 10; waited=$((waited+10))
+    (( waited >= 1800 )) && { echo "apt still busy after 30 min, continuing anyway"; break; }
+  done
+}
+
+require_root() {
+  [[ $EUID -eq 0 ]] || { echo "run as root (sudo)"; exit 1; }
+  # Fresh VMs run unattended-upgrade / PackageKit at first boot and hold the dpkg lock for minutes:
+  # make every apt/apt-get call wait for it instead of failing with "Could not get lock".
+  echo 'DPkg::Lock::Timeout "1800";' > /etc/apt/apt.conf.d/00-agentvm-lock-timeout
+  wait_for_apt_idle
+}
 installed() { dpkg-query -Wf '${db:Status-Status}' "$1" 2>/dev/null | grep -q '^installed$'; }
 filter_installed() { local p; for p in "$@"; do installed "$p" && echo "$p"; done; }
 

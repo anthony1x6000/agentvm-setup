@@ -5,7 +5,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"; require_root
 NV_VER="${NV_VER:-580}"                    # Quadro P1000 (Pascal) -> 580 is the newest branch that supports it
-FORCE_CONNECTOR="${FORCE_CONNECTOR:-DP-1}" # connector to force-enable on the NVIDIA card
+FORCE_CONNECTOR="${FORCE_CONNECTOR:-}"      # only for machines with NO dummy plug: connector to force "connected" (e.g. DP-1)
 
 log "NVIDIA proprietary driver $NV_VER"
 apt-get update
@@ -57,36 +57,15 @@ udevadm control --reload
 
 # initcall_blacklist=sysfb_init stops the EFI/firmware framebuffer from becoming a DRM card (simpledrm "card0"),
 # which Sunshine would otherwise pick instead of the NVIDIA GPU ("card0 is not a CUDA device" -> NVENC fails).
-log "headless trick: force $FORCE_CONNECTOR 'connected' (no monitor in a VM)"
+log "kernel cmdline (KMS, firmware framebuffer off${FORCE_CONNECTOR:+, forced connector $FORCE_CONNECTOR})"
+# Dummy plugs / real monitors supply an EDID, so by default nothing is forced: the driver reads the plug's modes.
+# FORCE_CONNECTOR is a last resort for a GPU with truly nothing attached; it fakes a "connected" DP output with
+# no EDID, which caps modes at ~1280x720 and made kwin fail with GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT.
+force_arg=""; [[ -n $FORCE_CONNECTOR ]] && force_arg=" video=${FORCE_CONNECTOR}:1280x720@60e"
 sed -i -E '/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/ ?(video=[^ "'"'"']*|nvidia-drm\.modeset=[^ "'"'"']*|nvidia-drm\.fbdev=[^ "'"'"']*|initcall_blacklist=[^ "'"'"']*)//g' /etc/default/grub
-sed -i -E "/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/([\"'])\$/ nvidia-drm.modeset=1 nvidia-drm.fbdev=1 initcall_blacklist=sysfb_init video=${FORCE_CONNECTOR}:1920x1080@60e\1/" /etc/default/grub
+sed -i -E "/^GRUB_CMDLINE_LINUX_DEFAULT=/ s/([\"'])\$/ nvidia-drm.modeset=1 nvidia-drm.fbdev=1 initcall_blacklist=sysfb_init${force_arg}\1/" /etc/default/grub
 sed -i -E 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=hidden/; s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=2/' /etc/default/grub
-
-log "headless output: fix the mode (NVIDIA offers only 1024x768 without an EDID)"
-# With no EDID the driver exposes only fallback modes and rejects custom modes above roughly 1366 wide
-# (1600x900 / 1920x1080 are refused, even at 30 Hz; 1280x720 is accepted). Add and select one at every login.
-HEADLESS_MODE="${HEADLESS_MODE:-1280.720.60000.full}"   # kscreen-doctor addCustomMode syntax: W.H.mHz.blanking
-mode_w="${HEADLESS_MODE%%.*}"; mode_rest="${HEADLESS_MODE#*.}"; mode_h="${mode_rest%%.*}"
-install -d /usr/local/bin
-cat > /usr/local/bin/agentvm-set-mode <<EOF2
-#!/bin/sh
-# Add a custom mode to ${FORCE_CONNECTOR} and select it (retry until kwin is ready).
-export LANG=C.UTF-8
-for _ in \$(seq 1 30); do
-  if kscreen-doctor output.${FORCE_CONNECTOR}.addCustomMode.${HEADLESS_MODE} >/dev/null 2>&1; then
-    idx=\$(kscreen-doctor -o 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep Modes | grep -oE "[0-9]+:${mode_w}x${mode_h}@[0-9.]+" | tail -n1 | cut -d: -f1)
-    [ -n "\$idx" ] && kscreen-doctor output.${FORCE_CONNECTOR}.mode.\$idx >/dev/null 2>&1 && exit 0
-  fi
-  sleep 2
-done
-EOF2
-chmod +x /usr/local/bin/agentvm-set-mode
-cat > /etc/xdg/autostart/agentvm-set-mode.desktop <<'EOF2'
-[Desktop Entry]
-Type=Application
-Name=Set headless display mode
-Exec=/usr/local/bin/agentvm-set-mode
-OnlyShowIn=KDE;
-EOF2
+# an earlier version of this stage installed a login-time mode helper for the forced connector; remove it
+rm -f /usr/local/bin/agentvm-set-mode /etc/xdg/autostart/agentvm-set-mode.desktop
 
 remove_video_banner
