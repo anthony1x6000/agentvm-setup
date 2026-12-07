@@ -7,7 +7,8 @@
 #
 # Env: TARGET_USER, DSH_TAG (npm dist-tag, default latest),
 #      DSH_HOST (bind address, default 127.0.0.1), DSH_PORT (default 3080),
-#      DSH_REMOTE_SPEC (plugin to add to the web profile, default github:anthony1x6000/dsh-remote#main; "" = skip)
+#      DSH_PLUGINS_DIR (clone target, default ~/Projects/dsh-plugins; "" = no clones),
+#      DSH_PLUGINS (space-separated plugin specs for the web profile; default below; "" = none)
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"; require_root
 # `latest` (0.2.2-rc.5), not `alpha`: dsh 0.2.3-alpha.4 removed connection.authenticatedUrl, which dsh-remote
@@ -15,7 +16,18 @@ set -euo pipefail
 DSH_TAG="${DSH_TAG:-latest}"
 DSH_HOST="${DSH_HOST:-127.0.0.1}"
 DSH_PORT="${DSH_PORT:-3080}"
-DSH_REMOTE_SPEC="${DSH_REMOTE_SPEC-github:anthony1x6000/dsh-remote#main}"
+# anthony1x6000's plugins. Installed into the web profile:
+DEFAULT_PLUGINS="dsh-remote dsh-voice-parakeet dsh-autocompact dsh-claude-driver dsh-plugin-opencode-go-usage
+ dsh-searxng-search dsh-continue dsh-cu"
+# Cloned to ~/Projects/dsh-plugins but NOT installed, because installing them breaks `dsh web` (found by testing):
+#  - dsh-notion-connector and dsh-podman-sb declare @deepseek-ai/dsh-tools, dsh-llm, cordis... as hard dependencies,
+#    so the profile gets a second, older copy (0.2.1-rc.2) and startup dies with "2 required plugins did not activate
+#    (agent-loop, tool-executor-native: missing service `tools`)". They should declare them as peerDependencies.
+# Not used at all: the Roblox repos (dsh-rbx, dsh-roblox-skills): never installed or cloned.
+CLONE_ONLY="dsh-notion-connector dsh-podman-sb dsh-learn"
+if [[ -z ${DSH_PLUGINS+x} ]]; then
+  DSH_PLUGINS=""; for n in $DEFAULT_PLUGINS; do DSH_PLUGINS+="github:anthony1x6000/$n#main "; done
+fi
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PNPM_HOME="$TARGET_HOME/.local/share/pnpm"
 cd "$TARGET_HOME"   # runuser keeps the caller's cwd, which the target user may not be able to write to
@@ -24,6 +36,13 @@ log "DeepSeek Harness: system packages it shells out to"
 # bubblewrap = Linux sandbox for the agent's commands (workspace-write mode); git = workspace/diff tooling;
 # ripgrep is bundled by npm (@vscode/ripgrep), the system one is a fallback.
 "${APT[@]}" install bubblewrap git ripgrep ca-certificates curl
+if [[ -n $DSH_PLUGINS ]]; then
+  # plugin needs: podman (+rootless helpers) = dsh-searxng-search, dsh-podman-sb;
+  # python3-gi/atspi/dbus/pil, libei1, spectacle = dsh-cu (Plasma 6 computer use); flatpak = dsh-cu's flatpak tools
+  "${APT[@]}" install podman uidmap passt python3 python3-gi gir1.2-atspi-2.0 python3-dbus python3-pil libei1 flatpak
+  # Spectacle is `kde-spectacle` on Ubuntu (the plain name exists on other distros)
+  "${APT[@]}" install kde-spectacle || "${APT[@]}" install spectacle || echo "WARNING: no spectacle package; dsh-cu falls back to other screenshot backends"
+fi
 
 # Ubuntu 24.04+ can block unprivileged user namespaces, which bwrap needs
 if [[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" == 1 ]]; then
@@ -33,6 +52,11 @@ fi
 
 log "Node.js + pnpm for $TARGET_USER (dsh needs Node >= 24)"
 runuser -u "$TARGET_USER" -- bash "$DIR/node.sh"
+
+if [[ $DSH_PLUGINS == *dsh-voice-parakeet* ]] && ! runuser -u "$TARGET_USER" -- test -x "$TARGET_HOME/.local/bin/uv"; then
+  log "uv (dsh-voice-parakeet sets up its Python speech engine with it)"
+  runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+fi
 
 log "pnpm add -g @deepseek-ai/dsh@$DSH_TAG"
 # --config.node-linker=hoisted: upstream packages (dsh-web, dsh-file-reference, ...) import `zod` without
@@ -50,17 +74,42 @@ DSH_BIN="$PNPM_HOME/bin/dsh"
 [[ -x $DSH_BIN ]] || { echo "dsh binary not found after install"; exit 1; }
 runuser -u "$TARGET_USER" -- env PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" "$DSH_BIN" --version
 
-if [[ -n $DSH_REMOTE_SPEC ]]; then
-  log "dsh-remote plugin (serves the GUI over Tailscale) into the web profile"
-  # a bundle install: takes effect on the next start of dsh web (the service is restarted below).
-  # `add` reuses an already-pinned commit, so follow with `update` to move a re-run to the branch head.
-  dshrun() { runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" PNPM_HOME="$PNPM_HOME" PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" "$DSH_BIN" "$@"; }
-  dshrun plugin --profile web add "$DSH_REMOTE_SPEC"
-  dshrun plugin --profile web update dsh-remote || true
-  dshrun --profile web --dump-config | grep -q "dsh-remote" || { echo "ABORT: dsh-remote is not in the web profile after install"; exit 1; }
+if [[ -n $DSH_PLUGINS ]]; then
+  log "DSH plugins into the web profile"
+  dshrun() { runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" PNPM_HOME="$PNPM_HOME" PATH="$PNPM_HOME/bin:$PNPM_HOME:$TARGET_HOME/.local/bin:$PATH" "$DSH_BIN" "$@"; }
+  failed=()
+  for spec in $DSH_PLUGINS; do
+    name="${spec##*/}"; name="${name%%#*}"
+    echo "--- $name"
+    # bundle installs take effect on the next start of dsh web (the service is restarted below).
+    # `add` reuses an already-pinned commit, so follow with `update` to move a re-run to the branch head.
+    if dshrun plugin --profile web add "$spec"; then dshrun plugin --profile web update "$name" || true
+    else failed+=("$name"); fi
+  done
+  (( ${#failed[@]} == 0 )) || echo "WARNING: failed to install: ${failed[*]}"
+  for spec in $DSH_PLUGINS; do
+    name="${spec##*/}"; name="${name%%#*}"
+    [[ " ${failed[*]-} " == *" $name "* ]] || dshrun --profile web --dump-config | grep -q "$name" \
+      || echo "WARNING: $name installed but absent from the composed web profile"
+  done
   # let the service user fetch the tailnet's trusted HTTPS cert (`tailscale cert`), else browsers see a self-signed warning
   if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then tailscale set --operator="$TARGET_USER" || true; fi
   command -v tailscale >/dev/null || echo "NOTE: tailscale is not installed here. dsh-remote only announces tailnet URLs once Tailscale is up (install it, then: systemctl --user restart dsh-web, as that user)."
+fi
+
+# working copies of the author's repos (failures are only warnings)
+DSH_PLUGINS_DIR="${DSH_PLUGINS_DIR-$TARGET_HOME/Projects/dsh-plugins}"
+if [[ -n $DSH_PLUGINS_DIR ]]; then
+  log "cloning plugin repos into $DSH_PLUGINS_DIR"
+  runuser -u "$TARGET_USER" -- mkdir -p "$DSH_PLUGINS_DIR"
+  for n in $DEFAULT_PLUGINS $CLONE_ONLY; do
+    if [[ -d $DSH_PLUGINS_DIR/$n/.git ]]; then
+      runuser -u "$TARGET_USER" -- git -C "$DSH_PLUGINS_DIR/$n" pull --ff-only -q || echo "WARNING: could not update $n"
+    else
+      runuser -u "$TARGET_USER" -- env GIT_TERMINAL_PROMPT=0 git clone -q "https://github.com/anthony1x6000/$n.git" "$DSH_PLUGINS_DIR/$n" \
+        || echo "WARNING: could not clone $n"
+    fi
+  done
 fi
 
 log "systemd USER service dsh-web (profile: web, ${DSH_HOST}:${DSH_PORT})"
@@ -83,7 +132,7 @@ After=network-online.target
 Type=simple
 WorkingDirectory=$TARGET_HOME
 Environment=PNPM_HOME=$PNPM_HOME
-Environment=PATH=$PNPM_HOME/bin:$PNPM_HOME:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=$PNPM_HOME/bin:$PNPM_HOME:$TARGET_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$DSH_BIN web --no-open --host $DSH_HOST --port $DSH_PORT
 Restart=on-failure
 RestartSec=5
@@ -109,7 +158,7 @@ dshlog() { journalctl "_UID=$TARGET_UID" "_SYSTEMD_USER_UNIT=dsh-web.service" --
 dshlog 60 | grep -qiE "did not activate|ERR_MODULE_NOT_FOUND" \
   && { echo "ABORT: dsh web started but a plugin failed to activate:"; dshlog 20; exit 1; }
 [[ $code == 401 || $code == 200 || $code == 30? ]] || { echo "ABORT: dsh web not answering (HTTP $code)"; exit 1; }
-if [[ -n $DSH_REMOTE_SPEC ]]; then
+if [[ $DSH_PLUGINS == *dsh-remote* ]]; then
   dshlog 80 | grep -i "dsh-remote" | sed -E 's/token=[A-Za-z0-9_-]+/token=.../' | tail -3 | cut -c1-160 || true
 fi
 echo "dsh web is up (HTTP $code without token, as expected). It is a user service of $TARGET_USER:"
