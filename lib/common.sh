@@ -12,10 +12,11 @@ wait_for_apt_idle() {
   local waited=0
   while pgrep -f '/usr/bin/unattended-upgrade( |$)|apt\.systemd\.daily' >/dev/null \
      || fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; do
-    (( waited == 0 )) && echo "waiting for first-boot apt/unattended-upgrade to finish..."
+    if (( waited == 0 )); then echo "waiting for first-boot apt/unattended-upgrade to finish..."; fi
     sleep 10; waited=$((waited+10))
-    (( waited >= 1800 )) && { echo "apt still busy after 30 min, continuing anyway"; break; }
+    if (( waited >= 1800 )); then echo "apt still busy after 30 min, continuing anyway"; break; fi
   done
+  return 0   # a loop's status is its last body command's: without this set -e killed the script after any wait
 }
 
 require_root() {

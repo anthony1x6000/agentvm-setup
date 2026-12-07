@@ -26,6 +26,7 @@ Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd
 | `zram.sh` | removes disk swap, zstd zram swap at 50% of RAM, priority 180 |
 | `ssd-tuning.sh` | btrfs/SSD tuning for slow-write cheap disks (`CACHE_TMPFS=1` also puts `~/.cache` on tmpfs) |
 | `node.sh` | pnpm + Node LTS for the current user (runs as the user, not root) |
+| `deepseek-harness.sh` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): `pnpm add -g @deepseek-ai/dsh`, plus `dsh-web.service` (profile `web`, `127.0.0.1:3080`) enabled at boot. Standalone: not part of either master. `DSH_TAG`, `DSH_HOST`, `DSH_PORT` |
 | `finalize.sh` | initramfs + grub rebuild |
 
 Shared helpers live in `lib/common.sh`.
@@ -41,3 +42,10 @@ The scripts blacklist the virtio-gpu driver but cannot detach the virtual video 
 - **Resolution**: use a dummy plug (or monitor) on the GPU. Its EDID gives the driver real modes, so 1080p and up work. Don't force a connector when a plug is present: a fake output has no EDID, the driver rejects anything above ~1366 wide, and picking a bigger mode freezes kwin (`GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT`). `FORCE_CONNECTOR` exists only for plug-less machines and is capped at 1280x720.
 - **First-boot apt**: scripts wait for the first-boot `unattended-upgrade` to finish (it holds the dpkg lock and replaces core binaries).
 - **First run**: open `https://localhost:47990` (e.g. `ssh -L 47990:localhost:47990 host`) and set the Sunshine username/password.
+
+## DeepSeek Harness notes
+
+- Installed from npm (`@deepseek-ai/dsh`, the same code as the repo): the repo root is a private pnpm workspace, so `pnpm add -g <git url>` yields no `dsh` binary.
+- Needs: Node >= 24 (the `node` stage), `bubblewrap` (command sandbox), `git`, ripgrep (bundled).
+- Two upstream packaging gaps the stage works around: pnpm blocks the install scripts of `node-pty`, `koffi`, `protobufjs` and `dsh-subprocess-local` unless allowed (`--allow-build`), and several `dsh-*` packages import `zod` without declaring it, so the default pnpm layout makes `dsh web` start but fail to activate plugins. `--config.node-linker=hoisted` fixes the second.
+- Login URL with its per-start token: `journalctl -u dsh-web | grep token=`. It listens on loopback only; use `ssh -L 3080:localhost:3080 host`.
