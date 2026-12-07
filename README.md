@@ -26,7 +26,7 @@ Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd
 | `zram.sh` | removes disk swap, zstd zram swap at 50% of RAM, priority 180 |
 | `ssd-tuning.sh` | btrfs/SSD tuning for slow-write cheap disks (`CACHE_TMPFS=1` also puts `~/.cache` on tmpfs) |
 | `node.sh` | pnpm + Node LTS for the current user (runs as the user, not root) |
-| `deepseek-harness.sh` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): `pnpm add -g @deepseek-ai/dsh`, plus `dsh-web.service` (profile `web`, `127.0.0.1:3080`) enabled at boot. Standalone: not part of either master. `DSH_TAG`, `DSH_HOST`, `DSH_PORT` |
+| `deepseek-harness.sh` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): `pnpm add -g @deepseek-ai/dsh`, plus `dsh-web.service` (profile `web`, `127.0.0.1:3080`) enabled at boot. Standalone: not part of either master. also installs the [dsh-remote](https://github.com/anthony1x6000/dsh-remote) plugin (Tailscale access). `DSH_TAG`, `DSH_HOST`, `DSH_PORT`, `DSH_REMOTE_SPEC` (empty = skip) |
 | `finalize.sh` | initramfs + grub rebuild |
 
 Shared helpers live in `lib/common.sh`.
@@ -49,3 +49,5 @@ The scripts blacklist the virtio-gpu driver but cannot detach the virtual video 
 - Needs: Node >= 24 (the `node` stage), `bubblewrap` (command sandbox), `git`, ripgrep (bundled).
 - Two upstream packaging gaps the stage works around: pnpm blocks the install scripts of `node-pty`, `koffi`, `protobufjs` and `dsh-subprocess-local` unless allowed (`--allow-build`), and several `dsh-*` packages import `zod` without declaring it, so the default pnpm layout makes `dsh web` start but fail to activate plugins. `--config.node-linker=hoisted` fixes the second.
 - Login URL with its per-start token: `journalctl -u dsh-web | grep token=`. It listens on loopback only; use `ssh -L 3080:localhost:3080 host`.
+- **dsh-remote** (serve the GUI on your tailnet) is added to the `web` profile with `dsh plugin --profile web add`. The stage also runs `tailscale set --operator=<user>` when Tailscale is up, so the plugin can fetch the trusted HTTPS cert. The tailnet URL is in the journal: `journalctl -u dsh-web | grep dsh-remote`. Install Tailscale yourself first; without it the plugin stays idle.
+- The default tag is `latest` (0.2.2-rc.5), not `alpha`: dsh 0.2.3-alpha.4 removed `connection.authenticatedUrl`, which dsh-remote calls, so on alpha.4 it can't announce URLs.

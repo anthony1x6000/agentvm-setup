@@ -5,13 +5,17 @@
 # Why the npm package and not `pnpm add -g <git url>`: the repo root is a private pnpm *workspace*
 # (workspace: deps, no bin), so a git install produces no `dsh`. `@deepseek-ai/dsh` is the same code, published.
 #
-# Env: TARGET_USER, DSH_TAG (npm dist-tag, default alpha = what the repo's main branch ships),
-#      DSH_HOST (bind address, default 127.0.0.1), DSH_PORT (default 3080)
+# Env: TARGET_USER, DSH_TAG (npm dist-tag, default latest),
+#      DSH_HOST (bind address, default 127.0.0.1), DSH_PORT (default 3080),
+#      DSH_REMOTE_SPEC (plugin to add to the web profile, default github:anthony1x6000/dsh-remote#main; "" = skip)
 set -euo pipefail
 . "$(dirname "$0")/../lib/common.sh"; require_root
-DSH_TAG="${DSH_TAG:-alpha}"
+# `latest` (0.2.2-rc.5), not `alpha`: dsh 0.2.3-alpha.4 removed connection.authenticatedUrl, which dsh-remote
+# calls, so on alpha.4 the plugin loads but cannot announce any tailnet URL.
+DSH_TAG="${DSH_TAG:-latest}"
 DSH_HOST="${DSH_HOST:-127.0.0.1}"
 DSH_PORT="${DSH_PORT:-3080}"
+DSH_REMOTE_SPEC="${DSH_REMOTE_SPEC-github:anthony1x6000/dsh-remote#main}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PNPM_HOME="$TARGET_HOME/.local/share/pnpm"
 cd "$TARGET_HOME"   # runuser keeps the caller's cwd, which the target user may not be able to write to
@@ -46,6 +50,19 @@ DSH_BIN="$PNPM_HOME/bin/dsh"
 [[ -x $DSH_BIN ]] || { echo "dsh binary not found after install"; exit 1; }
 runuser -u "$TARGET_USER" -- env PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" "$DSH_BIN" --version
 
+if [[ -n $DSH_REMOTE_SPEC ]]; then
+  log "dsh-remote plugin (serves the GUI over Tailscale) into the web profile"
+  # a bundle install: takes effect on the next start of dsh web (the service is restarted below).
+  # `add` reuses an already-pinned commit, so follow with `update` to move a re-run to the branch head.
+  dshrun() { runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" PNPM_HOME="$PNPM_HOME" PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" "$DSH_BIN" "$@"; }
+  dshrun plugin --profile web add "$DSH_REMOTE_SPEC"
+  dshrun plugin --profile web update dsh-remote || true
+  dshrun --profile web --dump-config | grep -q "dsh-remote" || { echo "ABORT: dsh-remote is not in the web profile after install"; exit 1; }
+  # let the service user fetch the tailnet's trusted HTTPS cert (`tailscale cert`), else browsers see a self-signed warning
+  if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then tailscale set --operator="$TARGET_USER" || true; fi
+  command -v tailscale >/dev/null || echo "NOTE: tailscale is not installed here. dsh-remote only announces tailnet URLs once Tailscale is up (install it, then: systemctl restart dsh-web)."
+fi
+
 log "systemd service dsh-web (profile: web, ${DSH_HOST}:${DSH_PORT})"
 cat > /etc/systemd/system/dsh-web.service <<EOF2
 [Unit]
@@ -79,6 +96,9 @@ done
 journalctl -u dsh-web --no-pager -n 60 | grep -qiE "did not activate|ERR_MODULE_NOT_FOUND" \
   && { echo "ABORT: dsh web started but a plugin failed to activate:"; journalctl -u dsh-web --no-pager -n 20; exit 1; }
 [[ $code == 401 || $code == 200 || $code == 30? ]] || { echo "ABORT: dsh web not answering (HTTP $code)"; exit 1; }
+if [[ -n $DSH_REMOTE_SPEC ]]; then
+  journalctl -u dsh-web --no-pager -n 80 | grep -i "dsh-remote" | tail -3 | cut -c1-160 || true
+fi
 echo "dsh web is up (HTTP $code without token, as expected)."
 echo "Login URL (token changes every start):  journalctl -u dsh-web | grep token="
 [[ $DSH_HOST == 127.0.0.1 ]] && echo "Remote access: ssh -L $DSH_PORT:localhost:$DSH_PORT <host>, then open the URL above."
