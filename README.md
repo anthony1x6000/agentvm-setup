@@ -29,6 +29,13 @@ Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd
 
 Shared helpers live in `lib/common.sh`.
 
-Environment knobs: `TARGET_USER`, `MIRROR`, `NV_VER` (default 580, the last branch with Pascal support), `FORCE_CONNECTOR` (default `DP-1`), `WALLPAPER_URL`, `SUNSHINE_USER` / `SUNSHINE_PASS`.
+Environment knobs: `TARGET_USER`, `MIRROR`, `NV_VER` (default 580, the last branch with Pascal support), `FORCE_CONNECTOR` (default `DP-1`), `HEADLESS_MODE` (default `1280.720.60000.full`), `WALLPAPER_URL`, `SUNSHINE_USER` / `SUNSHINE_PASS`.
 
 The scripts blacklist the virtio-gpu driver but cannot detach the virtual video device from inside the guest: they print a red **REMOVE VIDEO NOW!** banner. On the host, shut the VM down and delete its virtual video device (virtio-gpu / "Video Virtio", or similar: QXL, VGA) from the VM config. The VM console then goes black; use SSH or Sunshine.
+
+## Headless streaming notes
+
+- **Sunshine capture** goes through the KDE portal, whose first-use permission dialog can't be clicked on a headless box. `sunshine.sh` installs a systemd drop-in that pre-authorizes Sunshine in the portal permission store on every start. (KMS capture doesn't work: the NVIDIA driver reports the output as 0x0.)
+- **Firmware framebuffer**: `nvidia.sh` adds `initcall_blacklist=sysfb_init` so the EFI framebuffer never becomes `card0`; otherwise Sunshine's NVENC picks it and fails ("card0 is not a CUDA device").
+- **Resolution**: with no EDID the NVIDIA driver offers only 1024x768 and rejects custom modes above about 1366 wide (1600x900 and 1080p fail, even at 30 Hz). The stage selects 1280x720 at every login; Sunshine rescales to the client's requested size.
+- **First run**: open `https://localhost:47990` (e.g. `ssh -L 47990:localhost:47990 host`) and set the Sunshine username/password.

@@ -18,6 +18,14 @@ curl -fsSL -L -o "$tmp/sunshine.deb" "$deb_url"
 unit="$(basename "$(ls /usr/lib/systemd/user/*[Ss]unshine*.service | head -n1)")"
 systemctl --global enable "$unit"
 loginctl enable-linger "$TARGET_USER"
+# Headless portal capture: on KDE Wayland Sunshine captures through the xdg portal, whose first use opens a
+# permission dialog nobody can click on a headless box (Sunshine then never opens its ports). Pre-authorize
+# the app on every start via the portal permission store (table kde-authorized, id remote-desktop).
+install -d /etc/systemd/user/"$unit".d
+cat > /etc/systemd/user/"$unit".d/10-portal-permission.conf <<'EOF2'
+[Service]
+ExecStartPre=-/usr/bin/busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore SetPermission sbssas kde-authorized true remote-desktop dev.lizardbyte.app.Sunshine 1 yes
+EOF2
 # Sunshine needs uinput for virtual input devices
 echo uinput > /etc/modules-load.d/uinput.conf
 udevadm control --reload 2>/dev/null || true
