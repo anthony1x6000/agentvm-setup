@@ -6,8 +6,8 @@ Setup scripts for Kubuntu 26.04 VMs with a passed-through NVIDIA GPU.
 
 | Script | Stages, in order |
 |---|---|
-| `sudo ./agent-vm-setup.sh` | mirror, debloat, flatpak, brave, nvidia, sunshine, autologin, zram, ssd-tuning, node, finalize |
-| `sudo ./gaming-vm-setup.sh` | mirror, debloat, flatpak, nvidia, zram, bottles, finalize |
+| `sudo ./agent-vm-setup.sh` | mirror, debloat, flatpak, brave, nvidia, sunshine, autologin, clock24, zram, ssd-tuning, node, finalize |
+| `sudo ./gaming-vm-setup.sh` | mirror, debloat, flatpak, nvidia, clock24, zram, bottles, finalize |
 
 Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd-tuning" sudo -E ./agent-vm-setup.sh`.
 
@@ -22,6 +22,7 @@ Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd
 | `nvidia.sh` | proprietary driver (580), KMS, removes virtio-gpu so only the NVIDIA card drives display (expects a dummy plug / monitor on the GPU) |
 | `sunshine.sh` | Sunshine, enabled by default for every graphical session |
 | `autologin.sh` | SDDM autologin into Plasma (Wayland), no wallet or screen lock |
+| `clock24.sh` | 24-hour clock system-wide and in Plasma (`TIME_LOCALE`, default en_GB.UTF-8) |
 | `zram.sh` | removes disk swap, zstd zram swap at 50% of RAM, priority 180 |
 | `ssd-tuning.sh` | btrfs/SSD tuning for slow-write cheap disks (`CACHE_TMPFS=1` also puts `~/.cache` on tmpfs) |
 | `node.sh` | pnpm + Node LTS for the current user (runs as the user, not root) |

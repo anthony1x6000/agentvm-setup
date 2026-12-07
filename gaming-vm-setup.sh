@@ -11,7 +11,7 @@ SKIP=" ${SKIP:-} "
 stage() { [[ $SKIP == *" $1 "* ]] && { echo "skipping $1"; return; }
           printf '\n\033[1;35m######## %s\033[0m\n' "$1"; bash "$DIR/stages/$1.sh"; }
 
-for s in mirror debloat flatpak nvidia zram bottles finalize; do stage "$s"; done
+for s in mirror debloat flatpak nvidia clock24 zram bottles finalize; do stage "$s"; done
 
 log "gaming VM setup complete"; remove_video_banner
 if [[ -z ${NO_REBOOT:-} ]]; then echo "rebooting in 15s"; sleep 15; systemctl reboot; fi

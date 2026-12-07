@@ -11,7 +11,7 @@ SKIP=" ${SKIP:-} "
 stage() { [[ $SKIP == *" $1 "* ]] && { echo "skipping $1"; return; }
           printf '\n\033[1;35m######## %s\033[0m\n' "$1"; bash "$DIR/stages/$1.sh"; }
 
-for s in mirror debloat flatpak brave nvidia sunshine autologin zram ssd-tuning; do stage "$s"; done
+for s in mirror debloat flatpak brave nvidia sunshine autologin clock24 zram ssd-tuning; do stage "$s"; done
 if [[ $SKIP != *" node "* ]]; then
   printf '\n\033[1;35m######## node\033[0m\n'
   runuser -u "$TARGET_USER" -- bash "$DIR/stages/node.sh"
