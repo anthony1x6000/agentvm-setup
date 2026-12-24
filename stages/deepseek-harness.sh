@@ -10,7 +10,7 @@
 #      DSH_PLUGINS_DIR (clone target, default ~/Projects/dsh-plugins; "" = no clones),
 #      DSH_PLUGINS (space-separated plugin specs for the web profile; default below; "" = none)
 set -euo pipefail
-. "$(dirname "$0")/../lib/common.sh"; require_root
+. "$(dirname "$0")/../lib/common.sh"; require_user
 # `latest` (0.2.2-rc.5), not `alpha`: dsh 0.2.3-alpha.4 removed connection.authenticatedUrl, which dsh-remote
 # calls, so on alpha.4 the plugin loads but cannot announce any tailnet URL.
 DSH_TAG="${DSH_TAG:-latest}"
@@ -30,32 +30,33 @@ if [[ -z ${DSH_PLUGINS+x} ]]; then
 fi
 DIR="$(cd "$(dirname "$0")" && pwd)"
 PNPM_HOME="$TARGET_HOME/.local/share/pnpm"
-cd "$TARGET_HOME"   # runuser keeps the caller's cwd, which the target user may not be able to write to
+cd "$HOME"
 
 log "DeepSeek Harness: system packages it shells out to"
 # bubblewrap = Linux sandbox for the agent's commands (workspace-write mode); git = workspace/diff tooling;
 # ripgrep is bundled by npm (@vscode/ripgrep), the system one is a fallback.
-"${APT[@]}" install bubblewrap git ripgrep ca-certificates curl
+prepare_apt
+apt_root install bubblewrap git ripgrep ca-certificates curl
 if [[ -n $DSH_PLUGINS ]]; then
   # plugin needs: podman (+rootless helpers) = dsh-searxng-search, dsh-podman-sb;
   # python3-gi/atspi/dbus/pil, libei1, spectacle = dsh-cu (Plasma 6 computer use); flatpak = dsh-cu's flatpak tools
-  "${APT[@]}" install podman uidmap passt python3 python3-gi gir1.2-atspi-2.0 python3-dbus python3-pil libei1 flatpak
+  apt_root install podman uidmap passt python3 python3-gi gir1.2-atspi-2.0 python3-dbus python3-pil libei1 flatpak
   # Spectacle is `kde-spectacle` on Ubuntu (the plain name exists on other distros)
-  "${APT[@]}" install kde-spectacle || "${APT[@]}" install spectacle || echo "WARNING: no spectacle package; dsh-cu falls back to other screenshot backends"
+  apt_root install kde-spectacle || apt_root install spectacle || echo "WARNING: no spectacle package; dsh-cu falls back to other screenshot backends"
 fi
 
 # Ubuntu 24.04+ can block unprivileged user namespaces, which bwrap needs
 if [[ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" == 1 ]]; then
-  echo 'kernel.apparmor_restrict_unprivileged_userns = 0' > /etc/sysctl.d/60-bwrap-userns.conf
-  sysctl -q -p /etc/sysctl.d/60-bwrap-userns.conf
+  echo 'kernel.apparmor_restrict_unprivileged_userns = 0' | sudo tee /etc/sysctl.d/60-bwrap-userns.conf >/dev/null
+  sudo sysctl -q -p /etc/sysctl.d/60-bwrap-userns.conf
 fi
 
 log "Node.js + pnpm for $TARGET_USER (dsh needs Node >= 24)"
-runuser -u "$TARGET_USER" -- bash "$DIR/node.sh"
+bash "$DIR/node.sh"
 
-if [[ $DSH_PLUGINS == *dsh-voice-parakeet* ]] && ! runuser -u "$TARGET_USER" -- test -x "$TARGET_HOME/.local/bin/uv"; then
+if [[ $DSH_PLUGINS == *dsh-voice-parakeet* ]] && ! test -x "$TARGET_HOME/.local/bin/uv"; then
   log "uv (dsh-voice-parakeet sets up its Python speech engine with it)"
-  runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+  env sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
 fi
 
 log "pnpm add -g @deepseek-ai/dsh@$DSH_TAG"
@@ -65,18 +66,18 @@ log "pnpm add -g @deepseek-ai/dsh@$DSH_TAG"
 # --allow-build: pnpm blocks install scripts by default; these four compile/fetch native parts (node-pty =
 # terminal, koffi = FFI, protobufjs, dsh-subprocess-local = process runner). Without them the web UI has no
 # working shell/terminal tools.
-runuser -u "$TARGET_USER" -- env PNPM_HOME="$PNPM_HOME" PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" \
+env PNPM_HOME="$PNPM_HOME" PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" \
   pnpm add -g "@deepseek-ai/dsh@$DSH_TAG" --config.node-linker=hoisted \
     --allow-build=@deepseek-ai/dsh-subprocess-local --allow-build=koffi \
     --allow-build=node-pty --allow-build=protobufjs
 DSH_BIN="$PNPM_HOME/bin/dsh"
 [[ -x $DSH_BIN ]] || DSH_BIN="$PNPM_HOME/dsh"
 [[ -x $DSH_BIN ]] || { echo "dsh binary not found after install"; exit 1; }
-runuser -u "$TARGET_USER" -- env PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" "$DSH_BIN" --version
+env PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH" "$DSH_BIN" --version
 
 if [[ -n $DSH_PLUGINS ]]; then
   log "DSH plugins into the web profile"
-  dshrun() { runuser -u "$TARGET_USER" -- env HOME="$TARGET_HOME" PNPM_HOME="$PNPM_HOME" PATH="$PNPM_HOME/bin:$PNPM_HOME:$TARGET_HOME/.local/bin:$PATH" "$DSH_BIN" "$@"; }
+  dshrun() { env PNPM_HOME="$PNPM_HOME" PATH="$PNPM_HOME/bin:$PNPM_HOME:$TARGET_HOME/.local/bin:$PATH" "$DSH_BIN" "$@"; }
   failed=()
   for spec in $DSH_PLUGINS; do
     name="${spec##*/}"; name="${name%%#*}"
@@ -93,7 +94,7 @@ if [[ -n $DSH_PLUGINS ]]; then
       || echo "WARNING: $name installed but absent from the composed web profile"
   done
   # let the service user fetch the tailnet's trusted HTTPS cert (`tailscale cert`), else browsers see a self-signed warning
-  if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then tailscale set --operator="$TARGET_USER" || true; fi
+  if command -v tailscale >/dev/null && tailscale status >/dev/null 2>&1; then sudo tailscale set --operator="$TARGET_USER" || true; fi
   command -v tailscale >/dev/null || echo "NOTE: tailscale is not installed here. dsh-remote only announces tailnet URLs once Tailscale is up (install it, then: systemctl --user restart dsh-web, as that user)."
 fi
 
@@ -101,12 +102,12 @@ fi
 DSH_PLUGINS_DIR="${DSH_PLUGINS_DIR-$TARGET_HOME/Projects/dsh-plugins}"
 if [[ -n $DSH_PLUGINS_DIR ]]; then
   log "cloning plugin repos into $DSH_PLUGINS_DIR"
-  runuser -u "$TARGET_USER" -- mkdir -p "$DSH_PLUGINS_DIR"
+  mkdir -p "$DSH_PLUGINS_DIR"
   for n in $DEFAULT_PLUGINS $CLONE_ONLY; do
     if [[ -d $DSH_PLUGINS_DIR/$n/.git ]]; then
-      runuser -u "$TARGET_USER" -- git -C "$DSH_PLUGINS_DIR/$n" pull --ff-only -q || echo "WARNING: could not update $n"
+      git -C "$DSH_PLUGINS_DIR/$n" pull --ff-only -q || echo "WARNING: could not update $n"
     else
-      runuser -u "$TARGET_USER" -- env GIT_TERMINAL_PROMPT=0 git clone -q "https://github.com/anthony1x6000/$n.git" "$DSH_PLUGINS_DIR/$n" \
+      env GIT_TERMINAL_PROMPT=0 git clone -q "https://github.com/anthony1x6000/$n.git" "$DSH_PLUGINS_DIR/$n" \
         || echo "WARNING: could not clone $n"
     fi
   done
@@ -119,10 +120,10 @@ TARGET_UID="$(id -u "$TARGET_USER")"
 UNIT_DIR="$TARGET_HOME/.config/systemd/user"
 # migrate: an earlier version installed a *system* unit
 if [[ -f /etc/systemd/system/dsh-web.service ]]; then
-  systemctl disable --now dsh-web.service 2>/dev/null || true
-  rm -f /etc/systemd/system/dsh-web.service; systemctl daemon-reload
+  sudo systemctl disable --now dsh-web.service 2>/dev/null || true
+  sudo rm -f /etc/systemd/system/dsh-web.service; sudo systemctl daemon-reload
 fi
-install -d -o "$TARGET_USER" -g "$(id -gn "$TARGET_USER")" "$TARGET_HOME/.config" "$TARGET_HOME/.config/systemd" "$UNIT_DIR"
+mkdir -p "$UNIT_DIR"
 cat > "$UNIT_DIR/dsh-web.service" <<EOF2
 [Unit]
 Description=DeepSeek Harness (dsh web profile)
@@ -140,21 +141,17 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 EOF2
-chown "$TARGET_USER:$(id -gn "$TARGET_USER")" "$UNIT_DIR/dsh-web.service"
-loginctl enable-linger "$TARGET_USER"
-systemctl start "user@$TARGET_UID.service"          # make sure the user manager is up right now
-for _ in $(seq 1 20); do [[ -S /run/user/$TARGET_UID/bus ]] && break; sleep 1; done
-usr() { runuser -u "$TARGET_USER" -- env XDG_RUNTIME_DIR="/run/user/$TARGET_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$TARGET_UID/bus" "$@"; }
-usr systemctl --user daemon-reload
-usr systemctl --user enable dsh-web.service
-usr systemctl --user restart dsh-web.service
+loginctl enable-linger 2>/dev/null || sudo loginctl enable-linger "$TARGET_USER"
+systemctl --user daemon-reload
+systemctl --user enable dsh-web.service
+systemctl --user restart dsh-web.service
 
 # prove it really serves (an active unit is not enough: a missing module leaves it "running" but broken)
 for _ in $(seq 1 40); do
   code="$(curl -s -o /dev/null -w '%{http_code}' "http://$DSH_HOST:$DSH_PORT/" || true)"
   [[ $code == 401 || $code == 200 || $code == 30? ]] && break; sleep 1
 done
-dshlog() { journalctl "_UID=$TARGET_UID" "_SYSTEMD_USER_UNIT=dsh-web.service" --no-pager -n "${1:-60}"; }
+dshlog() { journalctl --user -u dsh-web.service --no-pager -n "${1:-60}"; }
 dshlog 60 | grep -qiE "did not activate|ERR_MODULE_NOT_FOUND" \
   && { echo "ABORT: dsh web started but a plugin failed to activate:"; dshlog 20; exit 1; }
 [[ $code == 401 || $code == 200 || $code == 30? ]] || { echo "ABORT: dsh web not answering (HTTP $code)"; exit 1; }

@@ -4,16 +4,21 @@ Setup scripts for Kubuntu 26.04 VMs with a passed-through NVIDIA GPU.
 
 ## Master scripts (run these)
 
+Run them as your normal user, **without** `sudo`. They ask for your password once and use it only for the system steps;
+flatpaks (`--user`), user services and Plasma settings are set up as you.
+
 | Script | Stages, in order |
 |---|---|
-| `sudo ./agent-vm-setup.sh` | mirror, debloat, flatpak, brave, nvidia, sunshine, autologin, clock24, zram, ssd-tuning, node, finalize |
-| `sudo ./gaming-vm-setup.sh` | mirror, debloat, flatpak, nvidia, sunshine, autologin, clock24, zram, diskswap, bottles, finalize |
+| `./agent-vm-setup.sh` | mirror, debloat, flatpak, brave, nvidia, sunshine, autologin, clock24, zram, ssd-tuning, node, finalize |
+| `./gaming-vm-setup.sh` | mirror, debloat, flatpak, nvidia, sunshine, autologin, clock24, zram, diskswap, bottles, finalize |
 
 If a run stops midway, run the same command again: every stage is safe to repeat, and a half-configured `dpkg` is repaired first.
 
-Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd-tuning" sudo -E ./agent-vm-setup.sh`.
+Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd-tuning" ./agent-vm-setup.sh`.
 
 ## Stages (`stages/`, each runnable alone)
+
+`flatpak`, `brave`, `bottles`, `sunshine`, `autologin`, `clock24`, `node` and `deepseek-harness` run as your user; the others with `sudo`.
 
 | Stage | What it does |
 |---|---|
@@ -28,7 +33,7 @@ Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd
 | `zram.sh` | removes disk swap, zstd zram swap at 50% of RAM, priority 180 |
 | `diskswap.sh` | 2 GB disk swapfile at priority 10, below zram (180), so it only fills once zram is full; gaming master only (`SWAP_SIZE`, `SWAP_PRIO`) |
 | `ssd-tuning.sh` | btrfs/SSD tuning for slow-write cheap disks (`CACHE_TMPFS=1` also puts `~/.cache` on tmpfs) |
-| `node.sh` | pnpm + Node LTS for the current user (runs as the user, not root) |
+| `node.sh` | pnpm + Node LTS for the current user |
 | `deepseek-harness.sh` | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): `pnpm add -g @deepseek-ai/dsh`, plus a systemd **user** service `dsh-web` (profile `web`, `127.0.0.1:3080`), lingering so it starts at boot. Standalone: not part of either master. also installs the [dsh-remote](https://github.com/anthony1x6000/dsh-remote) plugin (Tailscale access). `DSH_TAG`, `DSH_HOST`, `DSH_PORT`, `DSH_REMOTE_SPEC` (empty = skip) |
 | `finalize.sh` | initramfs + grub rebuild |
 
