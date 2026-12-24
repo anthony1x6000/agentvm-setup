@@ -60,7 +60,7 @@ fi
 "${APT[@]}" install curl wget git unzip zip jq htop pciutils unattended-upgrades software-properties-common
 
 log "debloat: default Plasma 6 wallpaper"
-WALLPAPER_URL="${WALLPAPER_URL:-https://unsplash.com/photos/Tptp2SnEhN4/download?force=true&w=2400}"
+WALLPAPER_URL="${WALLPAPER_URL:-https://upload.wikimedia.org/wikipedia/commons/f/fc/A_more_distant_Go_Train_No._559_at_St._Catharines_GO_Station.jpg}"
 install -d /usr/share/wallpapers/agentvm
 curl -fsSL -L -o /usr/share/wallpapers/agentvm/wallpaper.jpg "$WALLPAPER_URL"
 chmod 644 /usr/share/wallpapers/agentvm/wallpaper.jpg
