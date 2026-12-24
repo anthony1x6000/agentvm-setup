@@ -31,7 +31,8 @@ KEEP=(plasma-desktop plasma-workspace kwin-wayland sddm kde-config-sddm sddm-the
       konsole dolphin plasma-nm plasma-pa kscreen powerdevil xdg-desktop-portal-kde
       kde-cli-tools kde-style-breeze breeze breeze-icon-theme systemsettings
       network-manager pipewire pipewire-pulse wireplumber openssh-server ssh
-      ubuntu-minimal ubuntu-standard linux-generic tailscale)
+      ubuntu-minimal ubuntu-standard linux-generic tailscale
+      kubuntu-settings-desktop pipewire-audio)   # Kubuntu theme/panel defaults, and sound
 mapfile -t keep_installed < <(filter_installed "${KEEP[@]}")
 [[ ${#keep_installed[@]} -gt 0 ]] && apt-mark manual "${keep_installed[@]}" >/dev/null
 
@@ -58,6 +59,8 @@ fi
 "${APT[@]}" autoremove --purge
 # autoremove sweeps away small tools that only the desktop metapackage pulled in; keep a sane base.
 "${APT[@]}" install curl wget git unzip zip jq htop pciutils unattended-upgrades software-properties-common
+# Named again so a machine that an earlier version of this stage stripped of them gets them back on a rerun.
+"${APT[@]}" install kubuntu-settings-desktop pipewire-audio
 
 log "debloat: default Plasma 6 wallpaper"
 WALLPAPER_URL="${WALLPAPER_URL:-https://upload.wikimedia.org/wikipedia/commons/f/fc/A_more_distant_Go_Train_No._559_at_St._Catharines_GO_Station.jpg}"

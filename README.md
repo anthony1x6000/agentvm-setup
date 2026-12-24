@@ -7,7 +7,9 @@ Setup scripts for Kubuntu 26.04 VMs with a passed-through NVIDIA GPU.
 | Script | Stages, in order |
 |---|---|
 | `sudo ./agent-vm-setup.sh` | mirror, debloat, flatpak, brave, nvidia, sunshine, autologin, clock24, zram, ssd-tuning, node, finalize |
-| `sudo ./gaming-vm-setup.sh` | mirror, debloat, flatpak, nvidia, clock24, zram, bottles, finalize |
+| `sudo ./gaming-vm-setup.sh` | mirror, debloat, flatpak, nvidia, sunshine, autologin, clock24, zram, diskswap, bottles, finalize |
+
+If a run stops midway, run the same command again: every stage is safe to repeat, and a half-configured `dpkg` is repaired first.
 
 Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd-tuning" sudo -E ./agent-vm-setup.sh`.
 
@@ -20,7 +22,7 @@ Both reboot at the end (`NO_REBOOT=1` to skip). Skip stages with `SKIP="node ssd
 | `flatpak.sh` | Flatpak + Flathub |
 | `brave.sh` / `bottles.sh` | Brave / Bottles from Flathub |
 | `nvidia.sh` | proprietary driver (580), KMS, removes virtio-gpu so only the NVIDIA card drives display (expects a dummy plug / monitor on the GPU) |
-| `sunshine.sh` | Sunshine, enabled by default for every graphical session |
+| `sunshine.sh` | Sunshine, enabled by default for every graphical session; restarted if it starts without opening a port |
 | `autologin.sh` | SDDM autologin into Plasma (Wayland), no wallet or screen lock |
 | `clock24.sh` | 24-hour clock system-wide and in Plasma (`TIME_LOCALE`, default en_GB.UTF-8) |
 | `zram.sh` | removes disk swap, zstd zram swap at 50% of RAM, priority 180 |

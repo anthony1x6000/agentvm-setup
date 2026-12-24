@@ -25,6 +25,13 @@ require_root() {
   # make every apt/apt-get call wait for it instead of failing with "Could not get lock".
   echo 'DPkg::Lock::Timeout "1800";' > /etc/apt/apt.conf.d/00-agentvm-lock-timeout
   wait_for_apt_idle
+  repair_apt
+}
+# An earlier run that was interrupted (Ctrl-C, closed terminal, power off) can leave dpkg half-configured, after
+# which every apt call fails. Finish that first so any script here can simply be run again.
+repair_apt() {
+  dpkg --force-confold --configure -a
+  apt-get -y -f -o Dpkg::Options::=--force-confold install
 }
 installed() { dpkg-query -Wf '${db:Status-Status}' "$1" 2>/dev/null | grep -q '^installed$'; }
 filter_installed() { local p; for p in "$@"; do installed "$p" && echo "$p"; done; }

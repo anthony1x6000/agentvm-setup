@@ -25,6 +25,9 @@ install -d /etc/systemd/user/"$unit".d
 cat > /etc/systemd/user/"$unit".d/10-portal-permission.conf <<'EOF2'
 [Service]
 ExecStartPre=-/usr/bin/busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore SetPermission sbssas kde-authorized true remote-desktop dev.lizardbyte.app.Sunshine 1 yes
+# Seen on a first login: Sunshine hangs during startup, "active" but with no port open, until it is restarted.
+# Fail the start if it listens on nothing within 60 s, so Restart=on-failure retries it. ($$ is a literal $.)
+ExecStartPost=/bin/sh -c 'for i in $$(seq 60); do ss -ltnp | grep -q "pid=${MAINPID}," && exit 0; sleep 1; done; echo "no listening port after 60s, restarting"; exit 1'
 EOF2
 # Sunshine needs uinput for virtual input devices
 echo uinput > /etc/modules-load.d/uinput.conf
